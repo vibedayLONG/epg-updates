@@ -3,7 +3,7 @@ $ErrorActionPreference = 'SilentlyContinue'
 $ProgressPreference    = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$REPO    = 'USER/epg-updates'
+$REPO    = 'vibedayLONG/epg-updates'
 $CFG_KEY = 'sky-epg-2024'
 
 $CFG_URLS = @(
