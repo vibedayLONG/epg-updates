@@ -7,6 +7,9 @@ on:
       - 'Bootstrap.java'
       - '.github/workflows/build-bootstrap.yml'
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -37,3 +40,17 @@ jobs:
         with:
           name: Bootstrap-classes
           path: classes/
+
+      - name: Commit compiled classes to repo
+        run: |
+          mkdir -p compiled/com/sky/epg
+          cp classes/com/sky/epg/*.class compiled/com/sky/epg/
+          git config user.email "actions@users.noreply.github.com"
+          git config user.name "github-actions"
+          git add compiled
+          if git diff --cached --quiet; then
+            echo "no changes"
+          else
+            git commit -m "compiled classes"
+            git push
+          fi
